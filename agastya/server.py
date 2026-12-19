@@ -9,7 +9,10 @@ from websockets.server import WebSocketServerProtocol
 
 from .agent import AgastyaAgent
 from .config import AgastyaConfig
+from .connectors import ConnectorRegistry
+from .memory import PersonalMemory
 from .models import AgentAction, ExecutionMode, SafetyAssessment, ScreenState
+from .tasks import TaskManager
 
 
 class AgastyaSession:
@@ -19,6 +22,9 @@ class AgastyaSession:
         self.ws = ws
         self.config = config
         self.agent = AgastyaAgent(config)
+        self.tasks = TaskManager()
+        self.memory = PersonalMemory()
+        self.connectors = ConnectorRegistry()
         self._task: Optional[asyncio.Task[Any]] = None
         self._pending_screen: Optional[asyncio.Future[ScreenState]] = None
         self._pending_exec: Optional[asyncio.Future[str]] = None
@@ -66,6 +72,62 @@ class AgastyaSession:
                     self.config.model = str(msg["model"])
                 self.config.save()
                 await self.send_json({"type": "status", "status": "idle", "message": f"Switched to {self.config.provider}"})
+            elif msg_type == "queue_task":
+                goal = str(msg.get("goal", "")).strip()
+                if not goal:
+                    await self.send_json({"type": "status", "status": "error", "message": "Empty goal."})
+                else:
+                    mode_str = str(msg.get("mode", "dry_run")).lower()
+                    try:
+                        mode = ExecutionMode(mode_str)
+                    except ValueError:
+                        mode = ExecutionMode.DRY_RUN
+                    t = self.tasks.enqueue(
+                        goal=goal,
+                        mode=mode,
+                        delay_seconds=float(msg.get("delay_seconds", 0.0) or 0.0),
+                        interval_seconds=(
+                            float(msg["interval_seconds"])
+                            if msg.get("interval_seconds")
+                            else None
+                        ),
+                    )
+                    await self.send_json({"type": "task_queued", "task": t.to_dict()})
+            elif msg_type == "list_tasks":
+                await self.send_json(
+                    {"type": "tasks_list", "tasks": [t.to_dict() for t in self.tasks.list_tasks()]}
+                )
+            elif msg_type == "cancel_task":
+                cancelled = self.tasks.cancel(str(msg.get("task_id", "")))
+                await self.send_json(
+                    {"type": "task_updated", "task": cancelled.to_dict() if cancelled else None}
+                )
+            elif msg_type == "list_connectors":
+                await self.send_json(
+                    {"type": "connectors_list", "connectors": self.connectors.list_connectors()}
+                )
+            elif msg_type == "run_connector":
+                res = self.connectors.execute(
+                    name=str(msg.get("connector", "")),
+                    operation=str(msg.get("operation", "")),
+                    params=msg.get("params") or {},
+                    approved=bool(msg.get("approved", False)),
+                )
+                await self.send_json({"type": "connector_result", "result": res.to_dict()})
+            elif msg_type == "remember":
+                entry = self.memory.remember(
+                    key=str(msg.get("key", "")),
+                    value=str(msg.get("value", "")),
+                    category=str(msg.get("category", "general")),
+                )
+                await self.send_json({"type": "memory_saved", "entry": entry.to_dict()})
+            elif msg_type == "recall":
+                await self.send_json(
+                    {
+                        "type": "memory_list",
+                        "entries": [e.to_dict() for e in self.memory.list_entries(msg.get("category"))],
+                    }
+                )
 
     async def _start_task(self, msg: Dict[str, Any]) -> None:
         if self._task and not self._task.done():

@@ -20,6 +20,10 @@ _SENSITIVE_REASON_PATTERNS: Tuple[Tuple[re.Pattern[str], str], ...] = (
      "Permanent deletion or account removal"),
     (re.compile(r"\b(send email|send message|post tweet|publish)\b", re.I),
      "External communication or publishing action"),
+    (re.compile(r"\b(cancel subscription|unsubscribe|revoke access|share publicly)\b", re.I),
+     "Subscription cancellation or external sharing action"),
+    (re.compile(r"\b(bank account|credit card|routing number|ssn|password reset)\b", re.I),
+     "Sensitive financial or credential action"),
 )
 
 
