@@ -29,9 +29,11 @@ final class BrainClient: ObservableObject {
     @Published var handsFreeMode = true
 
     private var wsTask: URLSessionWebSocketTask?
+    private var ownedBrainProcess: Process?
     private let url = URL(string: "ws://127.0.0.1:8765")!
 
     func connect() {
+        ensureBrainRunning()
         wsTask?.cancel()
         let task = URLSession.shared.webSocketTask(with: url)
         wsTask = task
@@ -39,6 +41,39 @@ final class BrainClient: ObservableObject {
         isConnected = true
         statusText = "Connected"
         receiveLoop(for: task)
+    }
+
+    func stopOwnedBrain() {
+        if let proc = ownedBrainProcess, proc.isRunning {
+            proc.terminate()
+        }
+        ownedBrainProcess = nil
+    }
+
+    private func ensureBrainRunning() {
+        if ownedBrainProcess?.isRunning == true { return }
+        let bundleRes = Bundle.main.resourceURL
+        let candidates: [URL] = [
+            bundleRes?.appendingPathComponent("brain/.venv/bin/agastya"),
+            URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent(".venv/bin/agastya"),
+        ].compactMap { $0 }
+
+        guard let exe = candidates.first(where: { FileManager.default.isExecutableFile(atPath: $0.path) }) else {
+            return
+        }
+
+        let proc = Process()
+        proc.executableURL = exe
+        proc.arguments = ["serve"]
+        proc.standardOutput = FileHandle.nullDevice
+        proc.standardError = FileHandle.nullDevice
+        do {
+            try proc.run()
+            ownedBrainProcess = proc
+            Thread.sleep(forTimeInterval: 0.45)
+        } catch {
+            ownedBrainProcess = nil
+        }
     }
 
     func sendGoal(_ goal: String, mode: String) {

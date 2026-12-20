@@ -8,7 +8,7 @@ from typing import Any, Dict, List, Optional
 import httpx
 
 from .config import AgastyaConfig
-from .models import AgentAction, ScreenState
+from .models import ActionType, AgentAction, ScreenState
 
 SYSTEM_PROMPT = """You are Agastya, an ultra-fast macOS desktop assistant.
 You observe the user's current screen (screenshot + active app/window) and execute their goal with minimal latency.
@@ -155,6 +155,8 @@ class ModelClient:
         base_url = self.config.resolved_base_url()
         prompt = build_user_prompt(goal, screen, history)
 
+        if provider == "demo":
+            return self._plan_demo_actions(goal, history)
         if provider == "gemini":
             raw = await self._call_gemini(model, api_key, base_url, prompt, screen)
         elif provider == "anthropic":
@@ -163,6 +165,76 @@ class ModelClient:
             raw = await self._call_openai_compatible(model, api_key, base_url, prompt, screen)
 
         return extract_action_batch(raw)
+
+    def _plan_demo_actions(self, goal: str, history: List[AgentAction]) -> List[AgentAction]:
+        """Deterministic offline scripted model (zero API key, zero network)."""
+        if history:
+            return [
+                AgentAction(
+                    type=ActionType.DONE,
+                    text=f"Demo completed goal: {goal}",
+                    reason="Scripted offline demo finished",
+                )
+            ]
+        lower = goal.lower()
+        if "scroll" in lower:
+            return [
+                AgentAction(type=ActionType.SCROLL, x=0.5, y=0.5, dy=-240, reason="Demo scroll down"),
+                AgentAction(type=ActionType.DONE, text="Demo scrolled down", reason="Scripted demo complete"),
+            ]
+        return [
+            AgentAction(type=ActionType.MOVE, x=0.5, y=0.5, reason="Demo center move"),
+            AgentAction(type=ActionType.DONE, text=f"Demo simulated: {goal}", reason="Scripted demo complete"),
+        ]
+
+    async def ping(self) -> tuple[bool, str]:
+        """Send a minimal text-only request to verify live provider connectivity."""
+        provider = self.config.provider.lower()
+        if provider == "demo":
+            return True, "demo provider ready (offline)"
+        model = self.config.resolved_model()
+        api_key = self.config.resolved_api_key()
+        base_url = self.config.resolved_base_url()
+        try:
+            if provider == "gemini":
+                if not api_key:
+                    return False, "Missing GEMINI_API_KEY"
+                url = f"{base_url}/models/{model}:generateContent?key={api_key}"
+                body = await self._post_with_retry(
+                    self._get_http(),
+                    url,
+                    json={"contents": [{"parts": [{"text": "Reply with OK"}]}]},
+                    max_attempts=1,
+                )
+                return bool(body.get("candidates")), "Gemini reachable"
+            if provider == "anthropic":
+                if not api_key:
+                    return False, "Missing ANTHROPIC_API_KEY"
+                url = f"{base_url}/messages"
+                body = await self._post_with_retry(
+                    self._get_http(),
+                    url,
+                    headers={"x-api-key": api_key, "anthropic-version": "2023-06-01", "Content-Type": "application/json"},
+                    json={"model": model, "max_tokens": 16, "messages": [{"role": "user", "content": "OK"}]},
+                    max_attempts=1,
+                )
+                return bool(body.get("content")), "Anthropic reachable"
+            if provider not in {"ollama", "lmstudio"} and not api_key:
+                return False, f"Missing API key for {provider}"
+            url = f"{base_url}/chat/completions"
+            headers = {"Content-Type": "application/json"}
+            if api_key:
+                headers["Authorization"] = f"Bearer {api_key}"
+            body = await self._post_with_retry(
+                self._get_http(),
+                url,
+                headers=headers,
+                json={"model": model, "max_tokens": 16, "messages": [{"role": "user", "content": "OK"}]},
+                max_attempts=1,
+            )
+            return bool(body.get("choices")), f"{provider} reachable"
+        except Exception as exc:
+            return False, str(exc)
 
     async def plan_next_action(
         self,

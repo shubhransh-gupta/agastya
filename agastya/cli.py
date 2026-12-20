@@ -12,34 +12,39 @@ from .config import PROVIDER_DEFAULTS, AgastyaConfig
 from .connectors import ConnectorRegistry
 from .executor import LocalMacExecutor
 from .memory import PersonalMemory
-from .models import AgentAction, ExecutionMode, SafetyAssessment
+from .models import AgentAction, ExecutionMode, SafetyAssessment, ScreenState
+from .providers import ModelClient
+from .readiness import READINESS_PATH, write_readiness
 from .screen import capture_screen
 from .server import serve_ws
 from .tasks import TaskManager
 
 
-def _run_doctor(config: AgastyaConfig) -> int:
+def _run_doctor(config: AgastyaConfig, ping: bool = False) -> int:
+    report = write_readiness(config)
     print("Agastya System Check")
     print("------------------")
-    print(f"Provider       : {config.provider}")
-    print(f"Model          : {config.resolved_model()}")
+    print(f"Provider       : {report.provider}")
+    print(f"Model          : {report.model}")
     print(f"Base URL       : {config.resolved_base_url()}")
-    has_key = bool(config.resolved_api_key()) or config.provider in {"ollama", "lmstudio"}
-    print(f"Auth Ready     : {'yes' if has_key else 'NO (set API key or use ollama)'}")
-    print(f"screencapture  : {'found' if shutil.which('screencapture') else 'missing'}")
-    print(f"swift          : {'found' if shutil.which('swift') else 'missing'}")
+    print(f"Auth Ready     : {'yes' if report.auth_ready else 'NO (set API key or use --provider demo / ollama)'}")
+    print(f"screencapture  : {'found' if report.screencapture_available else 'missing'}")
+    print(f"swift          : {'found' if report.swift_available else 'missing'}")
+    print(f"Accessibility  : {'trusted' if report.accessibility_trusted else 'not trusted'}")
+    print(f"Readiness JSON : {READINESS_PATH}")
+    if report.problems:
+        print("\nProblems to fix:")
+        for p in report.problems:
+            print(f"  - {p}")
+    else:
+        print("\nAll local checks passed.")
 
-    ax_check = subprocess.run(
-        [
-            "swift",
-            "-e",
-            "import ApplicationServices; print(AXIsProcessTrusted())",
-        ],
-        capture_output=True,
-        text=True,
-    )
-    ax_trusted = ax_check.stdout.strip() == "true"
-    print(f"Accessibility  : {'trusted' if ax_trusted else 'not trusted (grant in System Settings > Privacy & Security)'}")
+    if ping:
+        client = ModelClient(config)
+        ok, msg = asyncio.run(client.ping())
+        asyncio.run(client.aclose())
+        print(f"Live Ping      : {'PASS' if ok else 'FAIL'} ({msg})")
+        return 0 if ok else 1
     return 0
 
 
@@ -110,7 +115,11 @@ def build_parser() -> argparse.ArgumentParser:
     cfg_p.add_argument("--api-key")
     cfg_p.add_argument("--base-url")
 
-    sub.add_parser("doctor", help="Check macOS permissions, tools, and model configuration")
+    doc_p = sub.add_parser("doctor", help="Check macOS permissions, tools, and model configuration")
+    doc_p.add_argument("--ping", action="store_true", help="Send a minimal live test request to verify model connectivity")
+
+    demo_p = sub.add_parser("demo", help="Run offline scripted dry-run demo (no API key required)")
+    demo_p.add_argument("--goal", default="scroll down", help="Demo goal (default: scroll down)")
 
     tasks_p = sub.add_parser("tasks", help="Manage persistent background assistant tasks")
     tasks_sub = tasks_p.add_subparsers(dest="tasks_action")
@@ -145,7 +154,38 @@ def main(argv: Optional[list[str]] = None) -> int:
     config = AgastyaConfig.load()
 
     if args.command == "doctor":
-        return _run_doctor(config)
+        return _run_doctor(config, ping=bool(args.ping))
+
+    if args.command == "demo":
+        demo_cfg = AgastyaConfig(provider="demo", require_confirmation=False)
+        agent = AgastyaAgent(demo_cfg)
+        fake_screen = ScreenState(
+            image_base64="",
+            width=1440,
+            height=900,
+            active_window="DemoDesktop",
+        )
+
+        async def _demo_capture():
+            return fake_screen
+
+        async def _demo_exec(action: AgentAction, exec_mode: ExecutionMode) -> str:
+            return f"demo-dry-run:{action.type.value}"
+
+        async def _demo_step(step: int, action: AgentAction, outcome: str) -> None:
+            print(f"[Demo Step {step}] {action.type.value} -> {outcome} ({action.reason})")
+
+        print(f"Agastya Offline Demo | provider=demo | goal={args.goal}")
+        asyncio.run(
+            agent.run(
+                goal=args.goal,
+                mode=ExecutionMode.DRY_RUN,
+                capture_fn=_demo_capture,
+                execute_fn=_demo_exec,
+                on_step=_demo_step,
+            )
+        )
+        return 0
 
     if args.command == "config":
         changed = False
@@ -177,6 +217,7 @@ def main(argv: Optional[list[str]] = None) -> int:
             config.ws_host = args.host
         if args.port:
             config.ws_port = args.port
+        write_readiness(config)
         try:
             asyncio.run(serve_ws(config))
         except KeyboardInterrupt:

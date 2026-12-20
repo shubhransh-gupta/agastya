@@ -46,6 +46,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         installGlobalHotkeys()
     }
 
+    func applicationWillTerminate(_ notification: Notification) {
+        brain.stopOwnedBrain()
+    }
+
     @objc private func togglePanel() {
         if floatingPanel.isVisible {
             floatingPanel.orderOut(nil)

@@ -45,6 +45,11 @@ PROVIDER_DEFAULTS: Dict[str, Dict[str, str]] = {
         "base_url": "http://127.0.0.1:1234/v1",
         "env_key": "",
     },
+    "demo": {
+        "model": "agastya-scripted-demo",
+        "base_url": "local://demo",
+        "env_key": "",
+    },
 }
 
 

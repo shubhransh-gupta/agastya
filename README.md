@@ -5,7 +5,7 @@
 **Open-source, hands-free voice & screen AI agent for macOS.**  
 *Revolving Floating AI Light · Zero-Subprocess CoreGraphics · Action Batching · Any Model (Cloud or 100% Local)*
 
-**[🌐 Live Website: yajur-veda.github.io/agastya](https://yajur-veda.github.io/agastya/)**
+**[🌐 Live Website: shubhransh-gupta.github.io/agastya](https://shubhransh-gupta.github.io/agastya/)**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-orange.svg)](LICENSE)
 [![macOS 14+](https://img.shields.io/badge/macOS-14%2B%20Apple%20Silicon-black.svg)](#quick-start)
@@ -51,32 +51,32 @@ flowchart LR
 ## Quick Start
 
 ```bash
-git clone https://github.com/Yajur-Veda/agastya.git
+git clone https://github.com/shubhransh-gupta/agastya.git
 cd agastya
 
-# 1. Install Python dependencies
+# 1. Try offline demo immediately (zero API key, zero permissions)
 make setup
+make demo
 
-# 2. Configure your model (Gemini, OpenAI, Anthropic, or local Ollama)
+# 2. Build Python brain + self-starting Agastya.app in one command
+make app
+open build/Agastya.app
+
+# 3. Configure your model (Gemini, OpenAI, Anthropic, or 100% local Ollama)
 uv run agastya config --provider gemini --api-key "YOUR_API_KEY"
 # Or 100% offline with Ollama:
 # uv run agastya config --provider ollama --model qwen2.5vl:7b
 
-# 3. Verify macOS permissions & setup
-uv run agastya doctor
+# 4. Check permissions, readiness.json, and live model ping
+uv run agastya doctor --ping
+cat ~/Library/Application\ Support/Agastya/readiness.json
 ```
 
-### Run the Floating Hands-Free HUD (`Agastya.app`)
+### Package & Benchmark
 
 ```bash
-# Build Agastya.app (Swift 6 release)
-make app
-
-# Terminal 1: Start the Python Brain
-make serve
-
-# Terminal 2: Launch the floating HUD
-open build/Agastya.app
+make dmg          # builds dist/Agastya-macOS.dmg + dist/SHA256SUMS
+make bench-speed  # runs offline latency benchmark -> BENCHMARKS.md
 ```
 
 - Press **`Option + Space`** anywhere to toggle hands-free voice listening (auto-submits after you pause speaking).
